@@ -1,7 +1,6 @@
 import logging
 import ckan.plugins.toolkit as toolkit
 import ckan.model as model
-import ckan.lib.mailer as mailer
 import ckan.lib.navl.dictization_functions as dictization_functions
 import ckan.lib.uploader as uploader
 from ckan.lib import signals
@@ -100,7 +99,6 @@ if asbool(config.get('ckan.fortify.enable_password_policy', False)):
                     patch_context,
                     {u"id": user_dict[u'id'], u"state": model.State.ACTIVE}
                 )
-            mailer.create_reset_key(context[u'user_obj'])
 
             h.flash_success(_(u'Your password has been reset.'))
             return h.redirect_to(u'home.index')
@@ -154,13 +152,18 @@ if asbool(config.get('ckan.fortify.force_html_resource_downloads', False)):
             if upload.mimetype == 'text/html':
                 # Set as_attachment to force download
                 # This will set the header headers.add('Content-Disposition', 'attachment', filename=attachment_filename)
-                return flask.send_file(filepath, mimetype=upload.mimetype, as_attachment=True, download_name=filename)
+                resp = flask.send_file(filepath, mimetype=upload.mimetype, as_attachment=True, download_name=filename)
             else:
                 resp = flask.send_file(filepath, download_name=filename)
                 if rsc.get('mimetype'):
                     resp.headers['Content-Type'] = rsc['mimetype']
                 signals.resource_download.send(resource_id)
-                return resp
+            # Same headers as CKAN core's resource.download (GHSA-mq48-4fp8-3j4r):
+            # an upload is user-controlled content on the site's own origin, so
+            # stop type sniffing and give any script it runs an opaque origin.
+            resp.headers['X-Content-Type-Options'] = 'nosniff'
+            resp.headers['Content-Security-Policy'] = 'sandbox allow-scripts allow-downloads'
+            return resp
             # Fortify updates end
         elif u'url' not in rsc:
             return abort(404, _(u'No download is available'))
